@@ -52,6 +52,18 @@ jobs:
             sudo apt-get install -y glslc
           fi
 
+      - name: Configure gradle.properties for Linux CI
+        run: |
+          set -euo pipefail
+          # Strip Termux-only paths (/data/user/0/com.agy/...) in CI while keeping the repo file intact for local Termux builds
+          grep -v 'com\.agy' android/gradle.properties > android/gradle.properties.ci || true
+          {
+            echo "org.gradle.jvmargs=-Xmx4096m -Dfile.encoding=UTF-8"
+            cat android/gradle.properties.ci
+          } > android/gradle.properties
+          rm -f android/gradle.properties.ci
+          cat android/gradle.properties
+
       - name: Build native C++20 engine & compile SPIR-V shaders
         working-directory: android
         run: |
