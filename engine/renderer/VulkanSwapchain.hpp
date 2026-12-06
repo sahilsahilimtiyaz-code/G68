@@ -22,6 +22,7 @@ public:
     VkExtent2D logicalExtent() const noexcept { return m_logicalExtent; }
 
     VkSurfaceTransformFlagBitsKHR preTransform() const noexcept { return m_preTransform; }
+    VkPresentModeKHR presentMode() const noexcept { return m_presentMode; }
     const glm::mat4& preRotationMatrix() const noexcept { return m_preRotationMatrix; }
 
     u32 imageCount() const noexcept { return static_cast<u32>(m_imageViews.size()); }
@@ -32,6 +33,7 @@ private:
     VkSwapchainKHR m_swapchain = VK_NULL_HANDLE;
     VkFormat m_format = VK_FORMAT_UNDEFINED;
     bool m_isSrgb = false;
+    VkPresentModeKHR m_presentMode = VK_PRESENT_MODE_FIFO_KHR;
     VkExtent2D m_physicalExtent{};
     VkExtent2D m_logicalExtent{};
     VkSurfaceTransformFlagBitsKHR m_preTransform = VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR;

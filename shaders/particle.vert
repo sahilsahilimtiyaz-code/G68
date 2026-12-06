@@ -23,10 +23,12 @@ layout(std140, set = 0, binding = 0) uniform FrameUBO {
 layout(location = 0) out vec2 outUv;
 layout(location = 1) out vec4 outColor;
 layout(location = 2) flat out float outMode;
+layout(location = 3) out vec3 outWorldPos;
 
 void main() {
     gl_Position = frame.preTransform * (frame.viewProj * vec4(inPos, 1.0));
     outUv = inUv;
     outColor = inColor;
     outMode = inMode;
+    outWorldPos = inPos;
 }

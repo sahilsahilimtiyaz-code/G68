@@ -2,11 +2,13 @@ package com.g68.engine
 
 import android.os.Build
 import android.os.Bundle
+import android.view.Display
 import android.view.View
 import android.view.WindowInsets
 import android.view.WindowInsetsController
 import android.view.WindowManager
 import com.google.androidgamesdk.GameActivity
+import kotlin.math.abs
 
 class MainActivity : GameActivity() {
     companion object {
@@ -17,35 +19,69 @@ class MainActivity : GameActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            val lp = window.attributes
-            lp.preferredDisplayModeId = selectHighRefreshDisplayMode()
-            window.attributes = lp
-        }
+        applyPreferredRefreshRate(targetHz = 120f)
+        hideSystemUi()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        applyPreferredRefreshRate(targetHz = 120f)
         hideSystemUi()
     }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
         if (hasFocus) {
+            applyPreferredRefreshRate(targetHz = 120f)
             hideSystemUi()
         }
     }
 
-    private fun selectHighRefreshDisplayMode(): Int {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return 0
-        val currentDisplay = display ?: return 0
+    private fun resolveActiveDisplay(): Display? {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            display
+        } else {
+            @Suppress("DEPRECATION")
+            windowManager.defaultDisplay
+        }
+    }
+
+    // Negotiate 120 Hz on supported panels (with clean fallback to highest >= 60 Hz or 60 Hz native mode)
+    // setting both preferredDisplayModeId and preferredRefreshRate for OEM LTPO compatibility.
+    private fun applyPreferredRefreshRate(targetHz: Float) {
+        val currentDisplay = resolveActiveDisplay() ?: return
+        val currentMode = currentDisplay.mode ?: return
         val modes = currentDisplay.supportedModes
-        val currentMode = currentDisplay.mode
+        if (modes.isEmpty()) return
+
         var bestMode = currentMode
+        var bestScore = Float.MAX_VALUE
         for (mode in modes) {
-            if (mode.physicalWidth == currentMode.physicalWidth &&
-                mode.physicalHeight == currentMode.physicalHeight &&
-                mode.refreshRate > bestMode.refreshRate) {
+            if (mode.physicalWidth != currentMode.physicalWidth ||
+                mode.physicalHeight != currentMode.physicalHeight) {
+                continue
+            }
+            val hz = mode.refreshRate
+            if (hz < 59.0f) continue
+            // Prefer exact or closest mode <= targetHz (e.g. 120 Hz -> 90 Hz -> 60 Hz)
+            val penalty = if (hz <= targetHz + 1.0f) {
+                abs(targetHz - hz)
+            } else {
+                200.0f + (hz - targetHz)
+            }
+            if (penalty < bestScore) {
+                bestScore = penalty
                 bestMode = mode
             }
         }
-        return bestMode.modeId
+
+        val lp = window.attributes
+        if (lp.preferredDisplayModeId != bestMode.modeId ||
+            abs(lp.preferredRefreshRate - bestMode.refreshRate) > 0.5f) {
+            lp.preferredDisplayModeId = bestMode.modeId
+            lp.preferredRefreshRate = bestMode.refreshRate
+            window.attributes = lp
+        }
     }
 
     private fun hideSystemUi() {

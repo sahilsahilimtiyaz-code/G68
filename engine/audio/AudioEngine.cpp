@@ -226,20 +226,30 @@ void AudioEngine::audioCallback(void* pDeviceVoid, void* pOutputVoid, const void
     }
 
     for (Voice& v : self->m_voices) {
-        if (v.active.load(std::memory_order_acquire) == 0) {
+        const u32 st = v.state.load(std::memory_order_acquire);
+        if (st == VoiceFree) {
+            continue;
+        }
+        if (st == VoiceStopping) {
+            v.state.store(VoiceFree, std::memory_order_release);
+            continue;
+        }
+        if (v.clipIndex >= static_cast<u32>(SoundId::Count)) {
+            v.state.store(VoiceFree, std::memory_order_release);
             continue;
         }
         const auto& samples = self->m_clips[v.clipIndex].samples;
-        if (samples.empty()) {
-            v.active.store(0, std::memory_order_release);
+        if (samples.size() < 2) {
+            v.state.store(VoiceFree, std::memory_order_release);
             continue;
         }
 
         const size_t maxIdx = samples.size() - 1;
+        bool finished = false;
         for (u32 f = 0; f < frameCount; ++f) {
             const size_t idx0 = static_cast<size_t>(v.cursor);
             if (idx0 >= maxIdx) {
-                v.active.store(0, std::memory_order_release);
+                finished = true;
                 break;
             }
             const f32 frac = static_cast<f32>(v.cursor - static_cast<f64>(idx0));
@@ -247,6 +257,9 @@ void AudioEngine::audioCallback(void* pDeviceVoid, void* pOutputVoid, const void
             out[f * 2 + 0] += s;
             out[f * 2 + 1] += s;
             v.cursor += static_cast<f64>(v.pitch);
+        }
+        if (finished || v.state.load(std::memory_order_acquire) == VoiceStopping) {
+            v.state.store(VoiceFree, std::memory_order_release);
         }
     }
 
@@ -339,25 +352,22 @@ void AudioEngine::play(SoundId id, f32 volume, f32 pitch) noexcept {
     for (size_t attempt = 0; attempt < kMaxVoices; ++attempt) {
         const size_t slot = (m_nextVoice + attempt) % kMaxVoices;
         Voice& v = m_voices[slot];
-        if (v.active.load(std::memory_order_acquire) == 0) {
+        if (v.state.load(std::memory_order_acquire) == VoiceFree) {
             v.clipIndex = idx;
             v.cursor = 0.0;
             v.pitch = std::clamp(pitch, 0.5f, 1.8f);
             v.volume = std::clamp(volume, 0.0f, 1.5f);
-            v.active.store(1, std::memory_order_release);
+            v.state.store(VoicePlaying, std::memory_order_release);
             m_nextVoice = static_cast<u32>((slot + 1) % kMaxVoices);
             return;
         }
     }
 
-    // Steal oldest round-robin slot if all 16 voices are busy
-    Voice& v = m_voices[m_nextVoice];
-    v.active.store(0, std::memory_order_release);
-    v.clipIndex = idx;
-    v.cursor = 0.0;
-    v.pitch = std::clamp(pitch, 0.5f, 1.8f);
-    v.volume = std::clamp(volume, 0.0f, 1.5f);
-    v.active.store(1, std::memory_order_release);
+    // All 24 voices busy: request the oldest slot to release safely on the audio thread
+    // (never mutate clipIndex/cursor while audioCallback owns the slot)
+    Voice& oldest = m_voices[m_nextVoice];
+    u32 expected = VoicePlaying;
+    oldest.state.compare_exchange_strong(expected, VoiceStopping, std::memory_order_acq_rel);
     m_nextVoice = static_cast<u32>((m_nextVoice + 1) % kMaxVoices);
 }
 

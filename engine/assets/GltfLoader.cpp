@@ -57,8 +57,12 @@ AABB transformAABB(const AABB& local, const glm::mat4& m) noexcept {
     return world;
 }
 
-void computeFallbackTangents(std::vector<Vertex>& verts, const std::vector<u32>& indices, u32 firstIdx, u32 idxCount, u32 vertBase) {
+// Compute Gram-Schmidt orthogonalized tangents with proper bitangent handedness (w = +/-1)
+// so mirrored normal maps on textured glTF weapons render without inverted lighting.
+void computeFallbackTangents(std::vector<Vertex>& verts, const std::vector<u32>& indices, u32 firstIdx, u32 idxCount) {
     std::vector<glm::vec3> tanAccum(verts.size(), glm::vec3(0.0f));
+    std::vector<glm::vec3> bitanAccum(verts.size(), glm::vec3(0.0f));
+
     for (u32 i = 0; i + 2 < idxCount; i += 3) {
         const u32 i0 = indices[firstIdx + i + 0];
         const u32 i1 = indices[firstIdx + i + 1];
@@ -76,16 +80,23 @@ void computeFallbackTangents(std::vector<Vertex>& verts, const std::vector<u32>&
         }
         const f32 invDet = 1.0f / det;
         const glm::vec3 t = (e1 * duv2.y - e2 * duv1.y) * invDet;
+        const glm::vec3 b = (e2 * duv1.x - e1 * duv2.x) * invDet;
         tanAccum[i0] += t;
         tanAccum[i1] += t;
         tanAccum[i2] += t;
+        bitanAccum[i0] += b;
+        bitanAccum[i1] += b;
+        bitanAccum[i2] += b;
     }
-    (void)vertBase;
+
     for (size_t i = 0; i < verts.size(); ++i) {
-        const glm::vec3& n = verts[i].normal;
+        const glm::vec3 n = glm::normalize(verts[i].normal);
+        verts[i].normal = n;
         glm::vec3 t = tanAccum[i] - n * glm::dot(n, tanAccum[i]);
         if (glm::dot(t, t) > 1e-6f) {
-            verts[i].tangent = glm::vec4(glm::normalize(t), 1.0f);
+            t = glm::normalize(t);
+            const f32 handedness = (glm::dot(glm::cross(n, t), bitanAccum[i]) < 0.0f) ? -1.0f : 1.0f;
+            verts[i].tangent = glm::vec4(t, handedness);
         } else {
             const glm::vec3 up = (std::abs(n.y) < 0.99f) ? glm::vec3(0, 1, 0) : glm::vec3(1, 0, 0);
             verts[i].tangent = glm::vec4(glm::normalize(glm::cross(up, n)), 1.0f);
@@ -96,6 +107,13 @@ void computeFallbackTangents(std::vector<Vertex>& verts, const std::vector<u32>&
 std::string resolveParentDir(const std::string& path) {
     const size_t slash = path.find_last_of('/');
     return (slash == std::string::npos) ? "" : path.substr(0, slash + 1);
+}
+
+std::string toLowerAscii(std::string s) {
+    for (char& ch : s) {
+        ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+    }
+    return s;
 }
 
 } // namespace
@@ -166,7 +184,8 @@ bool GltfLoader::loadFromAsset(const PlatformServices& platform,
         return decoded;
     };
 
-    // Track sRGB hints per image index
+    // Track sRGB hints per image index (glTF spec: only baseColor & emissive are sRGB;
+    // normal, metallicRoughness (G=roughness, B=metallic), and occlusion are linear UNORM).
     std::vector<bool> imageIsSrgb(asset.images.size(), false);
     for (const auto& mat : asset.materials) {
         if (mat.pbrData.baseColorTexture.has_value()) {
@@ -220,40 +239,96 @@ bool GltfLoader::loadFromAsset(const PlatformServices& platform,
             md.occlusionStrength = mat.occlusionTexture->strength;
         }
 
-        // Promote flat non-textured weapon kit materials to realistic anodized gunmetal / polymer / brass PBR
-        if (asViewmodel && md.mrTexIndex < 0 && md.metallicFactor < 0.05f) {
-            std::string mname(mat.name.begin(), mat.name.end());
-            for (char& ch : mname) {
-                ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
-            }
-            if (mname.find("brass") != std::string::npos || mname.find("yellow") != std::string::npos) {
-                md.metallicFactor = 0.96f;
-                md.roughnessFactor = 0.20f;
-            } else if (mname.find("brown") != std::string::npos || mname.find("wood") != std::string::npos ||
-                       mname.find("grip") != std::string::npos) {
-                md.metallicFactor = 0.16f;
-                md.roughnessFactor = 0.58f;
-            } else if (mname.find("white") != std::string::npos) {
-                md.metallicFactor = 0.28f;
-                md.roughnessFactor = 0.34f;
+        if (asViewmodel) {
+            const std::string mname = toLowerAscii(std::string(mat.name.begin(), mat.name.end()));
+            const bool isUntexturedFlat = (md.albedoTexIndex < 0 && md.mrTexIndex < 0);
+
+            if (isUntexturedFlat) {
+                // Promote untextured flat weapon kit materials to physically calibrated
+                // anodized aluminum, parkerized/brushed steel, matte tactical polymer, and brass.
+                if (mname.find("brass") != std::string::npos || mname.find("yellow") != std::string::npos) {
+                    md.baseColorFactor = {0.86f, 0.65f, 0.24f, 1.0f};
+                    md.metallicFactor = 0.94f;
+                    md.roughnessFactor = 0.25f;
+                    md.surfaceClass = 5;
+                    md.detailStrength = 0.35f;
+                    md.edgeWear = 0.20f;
+                    md.grainScale = 280.0f;
+                } else if (mname.find("brown") != std::string::npos || mname.find("wood") != std::string::npos ||
+                           mname.find("fde") != std::string::npos || mname.find("tan") != std::string::npos) {
+                    md.baseColorFactor = {0.16f, 0.125f, 0.088f, 1.0f};
+                    md.metallicFactor = 0.05f;
+                    md.roughnessFactor = 0.66f;
+                    md.surfaceClass = 2;
+                    md.detailStrength = 0.78f;
+                    md.edgeWear = 0.24f;
+                    md.grainScale = 270.0f;
+                } else if (mname.find("white") != std::string::npos) {
+                    md.baseColorFactor = {0.74f, 0.76f, 0.79f, 1.0f};
+                    md.metallicFactor = 0.10f;
+                    md.roughnessFactor = 0.48f;
+                    md.surfaceClass = 2;
+                    md.detailStrength = 0.28f;
+                    md.edgeWear = 0.10f;
+                    md.grainScale = 220.0f;
+                } else if (mname.find("grey_dark") != std::string::npos && mname.find("darker") == std::string::npos) {
+                    // Machined brushed steel hardware (pins, bolt accents, muzzle brake)
+                    md.baseColorFactor = {0.34f, 0.36f, 0.395f, 1.0f};
+                    md.metallicFactor = 0.90f;
+                    md.roughnessFactor = 0.39f;
+                    md.surfaceClass = 1;
+                    md.detailStrength = 0.85f;
+                    md.edgeWear = 0.65f;
+                    md.grainScale = 260.0f;
+                } else if (mname.find("grey") != std::string::npos || mname.find("gray") != std::string::npos ||
+                           mname.find("steel") != std::string::npos || mname.find("metal") != std::string::npos) {
+                    // Parkerized steel barrel / bolt carrier / gas block
+                    md.baseColorFactor = {0.22f, 0.235f, 0.258f, 1.0f};
+                    md.metallicFactor = 0.86f;
+                    md.roughnessFactor = 0.45f;
+                    md.surfaceClass = 1;
+                    md.detailStrength = 0.90f;
+                    md.edgeWear = 0.68f;
+                    md.grainScale = 240.0f;
+                } else if (mname.find("lighter") != std::string::npos || mname.find("polymer") != std::string::npos ||
+                           mname.find("grip") != std::string::npos || mname.find("plastic") != std::string::npos) {
+                    // Matte glass-filled nylon tactical polymer (handguard accents, grip, stock, mag)
+                    md.baseColorFactor = {0.068f, 0.072f, 0.079f, 1.0f};
+                    md.metallicFactor = 0.06f;
+                    md.roughnessFactor = 0.66f;
+                    md.surfaceClass = 2;
+                    md.detailStrength = 0.86f;
+                    md.edgeWear = 0.28f;
+                    md.grainScale = 300.0f;
+                } else {
+                    // Type-III hardcoat matte anodized gunmetal receiver & rails
+                    md.baseColorFactor = {0.155f, 0.165f, 0.186f, 1.0f};
+                    md.metallicFactor = 0.80f;
+                    md.roughnessFactor = 0.50f;
+                    md.surfaceClass = 1;
+                    md.detailStrength = 0.92f;
+                    md.edgeWear = 0.72f;
+                    md.grainScale = 230.0f;
+                }
             } else {
-                const glm::vec3 lifted = glm::max(glm::vec3(md.baseColorFactor), glm::vec3(0.036f, 0.039f, 0.046f));
-                md.baseColorFactor.r = lifted.r;
-                md.baseColorFactor.g = lifted.g;
-                md.baseColorFactor.b = lifted.b;
-                md.metallicFactor = 0.85f;
-                md.roughnessFactor = (mname.find("grey") != std::string::npos || mname.find("lighter") != std::string::npos)
-                    ? 0.26f
-                    : 0.32f;
+                // Textured PBR viewmodel (e.g. high-detail Sketchfab rifle with 2K albedo/normal/MR):
+                // preserve authored PBR textures and apply subtle high-frequency micro-grain + edge wear.
+                md.surfaceClass = (md.metallicFactor >= 0.35f || md.mrTexIndex >= 0) ? 1u : 2u;
+                md.detailStrength = (md.normalTexIndex >= 0) ? 0.24f : 0.55f;
+                md.edgeWear = 0.22f;
+                md.grainScale = 260.0f;
             }
         }
         outScene.materials.push_back(md);
     }
 
     auto classifyJointName = [](const std::string& name) -> WeaponPartRole {
-        std::string lower = name;
-        for (char& ch : lower) {
-            ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+        const std::string lower = toLowerAscii(name);
+        if (lower.find("rear sight") != std::string::npos ||
+            lower.find("front sight") != std::string::npos ||
+            lower.find("ironsight") != std::string::npos ||
+            lower.find("iron sight") != std::string::npos) {
+            return WeaponPartRole::IronSights;
         }
         if (lower.find("magazine release") == std::string::npos && lower.find("magazine") != std::string::npos) {
             return WeaponPartRole::Magazine;
@@ -358,10 +433,15 @@ bool GltfLoader::loadFromAsset(const PlatformServices& platform,
                         localVerts[idx].tangent = {t.x(), t.y(), t.z(), t.w()};
                     });
             } else {
-                computeFallbackTangents(localVerts, localIndices, 0, static_cast<u32>(localIndices.size()), 0);
+                computeFallbackTangents(localVerts, localIndices, 0, static_cast<u32>(localIndices.size()));
             }
 
-            const u32 matIdx = prim.materialIndex.has_value() ? (matBase + static_cast<u32>(*prim.materialIndex)) : 0u;
+            if (outScene.materials.empty()) {
+                outScene.materials.push_back(MaterialDesc{});
+            }
+            const u32 matIdx = prim.materialIndex.has_value()
+                ? (matBase + static_cast<u32>(*prim.materialIndex))
+                : 0u;
             const auto jointsIt = prim.findAttribute("JOINTS_0");
 
             if (asViewmodel && !skinJointRoles.empty() && jointsIt != prim.attributes.end()) {
@@ -373,20 +453,27 @@ bool GltfLoader::loadFromAsset(const PlatformServices& platform,
                         }
                     });
 
-                std::vector<u32> bucketTris[5];
+                constexpr size_t kBucketCount = 6; // Body, Magazine, Bolt, ChargingHandle, Trigger, IronSights
+                std::vector<u32> bucketTris[kBucketCount];
                 for (size_t i = 0; i + 2 < localIndices.size(); i += 3) {
                     const u32 i0 = localIndices[i + 0];
                     const u32 i1 = localIndices[i + 1];
                     const u32 i2 = localIndices[i + 2];
-                    const size_t rIdx = (i0 < vertCount) ? static_cast<size_t>(vertRoles[i0]) : 0u;
+                    const size_t rIdx = (i0 < vertCount && static_cast<size_t>(vertRoles[i0]) < kBucketCount)
+                        ? static_cast<size_t>(vertRoles[i0])
+                        : 0u;
                     bucketTris[rIdx].push_back(i0);
                     bucketTris[rIdx].push_back(i1);
                     bucketTris[rIdx].push_back(i2);
                 }
 
                 std::vector<i32> remap(vertCount, -1);
-                for (size_t rIdx = 0; rIdx < 5; ++rIdx) {
+                for (size_t rIdx = 0; rIdx < kBucketCount; ++rIdx) {
                     if (bucketTris[rIdx].empty()) {
+                        continue;
+                    }
+                    // Suppress blocky iron sights on skinned weapons so the tactical holographic optic is unobstructed
+                    if (static_cast<WeaponPartRole>(rIdx) == WeaponPartRole::IronSights) {
                         continue;
                     }
                     std::fill(remap.begin(), remap.end(), -1);
@@ -433,19 +520,60 @@ bool GltfLoader::loadFromAsset(const PlatformServices& platform,
         }
     }
 
+    // Track named weapon joint/socket anchors (captured in raw glTF scene space before auto-fit)
+    struct RawWeaponAnchors {
+        bool hasScope = false;
+        bool hasMuzzle = false;
+        bool hasTrigger = false;
+        bool hasBottomRail = false;
+        bool hasMag = false;
+        bool hasChargingHandle = false;
+        glm::vec3 scopePos{0.0f};
+        glm::vec3 muzzlePos{0.0f};
+        glm::vec3 triggerPos{0.0f};
+        glm::vec3 bottomRailPos{0.0f};
+        glm::vec3 magPos{0.0f};
+        glm::vec3 chargingHandlePos{0.0f};
+    } rawAnchors{};
+
     const size_t vmStartIdx = outScene.viewmodelParts.size();
     const size_t sceneIdx = asset.defaultScene.value_or(0);
     if (sceneIdx < asset.scenes.size()) {
         fastgltf::iterateSceneNodes(asset, sceneIdx, fastgltf::math::fmat4x4(1.0f),
             [&](const fastgltf::Node& node, const fastgltf::math::fmat4x4& matrix) {
-                if (!node.meshIndex.has_value()) {
-                    return;
-                }
                 glm::mat4 glmMat(1.0f);
                 for (int c = 0; c < 4; ++c) {
                     for (int r = 0; r < 4; ++r) {
                         glmMat[c][r] = matrix[c][r];
                     }
+                }
+
+                if (asViewmodel && !node.name.empty()) {
+                    const std::string lname = toLowerAscii(std::string(node.name.begin(), node.name.end()));
+                    const glm::vec3 nodePos(glmMat[3]);
+                    if (lname.find("attach_scope") != std::string::npos || lname.find("optic") != std::string::npos) {
+                        rawAnchors.hasScope = true;
+                        rawAnchors.scopePos = nodePos;
+                    } else if (lname.find("attach_muzzle") != std::string::npos || lname == "muzzle") {
+                        rawAnchors.hasMuzzle = true;
+                        rawAnchors.muzzlePos = nodePos;
+                    } else if (lname == "trigger" || lname.find("trigger") != std::string::npos) {
+                        rawAnchors.hasTrigger = true;
+                        rawAnchors.triggerPos = nodePos;
+                    } else if (lname.find("attach_rail.bottom") != std::string::npos || lname.find("foregrip") != std::string::npos) {
+                        rawAnchors.hasBottomRail = true;
+                        rawAnchors.bottomRailPos = nodePos;
+                    } else if (lname == "magazine") {
+                        rawAnchors.hasMag = true;
+                        rawAnchors.magPos = nodePos;
+                    } else if (lname.find("charging handle") != std::string::npos) {
+                        rawAnchors.hasChargingHandle = true;
+                        rawAnchors.chargingHandlePos = nodePos;
+                    }
+                }
+
+                if (!node.meshIndex.has_value()) {
+                    return;
                 }
                 for (const PrimMeta& pm : meshToSubmeshes[*node.meshIndex]) {
                     const MeshSubmesh& sub = outScene.submeshes[pm.submeshIdx];
@@ -479,7 +607,7 @@ bool GltfLoader::loadFromAsset(const PlatformServices& platform,
             });
     }
 
-    // Auto-fit & align imported .glb weapon viewmodel (~0.75m longest axis, barrel -> -Z, grip/receiver pivot)
+    // Auto-fit & align imported .glb weapon viewmodel (~0.78m longest axis, barrel -> -Z, grip/receiver pivot)
     if (asViewmodel && outScene.viewmodelParts.size() > vmStartIdx) {
         AABB combined{};
         combined.min[0] = combined.min[1] = combined.min[2] = std::numeric_limits<f32>::max();
@@ -548,11 +676,23 @@ bool GltfLoader::loadFromAsset(const PlatformServices& platform,
                 }
             }
         }
-        outScene.weaponMuzzleLocalPos = {
-            (finalBounds.min[0] + finalBounds.max[0]) * 0.5f,
-            glm::mix(finalBounds.min[1], finalBounds.max[1], 0.56f),
-            finalBounds.min[2]
+
+        const f32 centerX = (finalBounds.min[0] + finalBounds.max[0]) * 0.5f;
+        auto xformPoint = [&](glm::vec3 p) -> glm::vec3 {
+            return glm::vec3(fitTransform * glm::vec4(p, 1.0f));
         };
+
+        if (rawAnchors.hasMuzzle) {
+            const glm::vec3 mp = xformPoint(rawAnchors.muzzlePos);
+            outScene.weaponMuzzleLocalPos = {mp.x, mp.y, std::min(mp.z, finalBounds.min[2])};
+        } else {
+            outScene.weaponMuzzleLocalPos = {
+                centerX,
+                glm::mix(finalBounds.min[1], finalBounds.max[1], 0.72f),
+                finalBounds.min[2]
+            };
+        }
+
         if (hasBoltBounds) {
             outScene.weaponEjectionPortLocalPos = {
                 boltBounds.max[0] + 0.010f,
@@ -562,8 +702,65 @@ bool GltfLoader::loadFromAsset(const PlatformServices& platform,
         } else {
             outScene.weaponEjectionPortLocalPos = {
                 finalBounds.max[0] + 0.006f,
-                glm::mix(finalBounds.min[1], finalBounds.max[1], 0.58f),
+                glm::mix(finalBounds.min[1], finalBounds.max[1], 0.72f),
                 glm::mix(finalBounds.max[2], finalBounds.min[2], 0.44f)
+            };
+        }
+
+        // Exact top Picatinny rail mount for holographic optic
+        if (rawAnchors.hasScope) {
+            outScene.weaponOpticMountLocalPos = xformPoint(rawAnchors.scopePos);
+            outScene.hasWeaponOpticMount = true;
+        } else {
+            outScene.weaponOpticMountLocalPos = {
+                centerX,
+                finalBounds.max[1] - 0.004f,
+                glm::mix(finalBounds.max[2], finalBounds.min[2], 0.48f)
+            };
+            outScene.hasWeaponOpticMount = true;
+        }
+
+        // Right-hand pistol grip anchor (just behind/below trigger)
+        if (rawAnchors.hasTrigger) {
+            const glm::vec3 tp = xformPoint(rawAnchors.triggerPos);
+            outScene.weaponRightHandAnchor = tp + glm::vec3(0.0f, -0.028f, 0.044f);
+        } else {
+            outScene.weaponRightHandAnchor = {
+                centerX,
+                glm::mix(finalBounds.min[1], finalBounds.max[1], 0.45f),
+                glm::mix(finalBounds.max[2], finalBounds.min[2], 0.34f)
+            };
+        }
+
+        // Left-hand C-clamp handguard support anchor
+        if (rawAnchors.hasBottomRail) {
+            outScene.weaponLeftHandAnchor = xformPoint(rawAnchors.bottomRailPos);
+        } else {
+            outScene.weaponLeftHandAnchor = {
+                centerX,
+                glm::mix(finalBounds.min[1], finalBounds.max[1], 0.66f),
+                glm::mix(finalBounds.max[2], finalBounds.min[2], 0.72f)
+            };
+        }
+
+        // Magazine & charging handle anchors for animated left-hand reload IK
+        if (rawAnchors.hasMag) {
+            outScene.weaponMagAnchor = xformPoint(rawAnchors.magPos) + glm::vec3(0.0f, -0.055f, 0.0f);
+        } else {
+            outScene.weaponMagAnchor = {
+                centerX,
+                glm::mix(finalBounds.min[1], finalBounds.max[1], 0.35f),
+                glm::mix(finalBounds.max[2], finalBounds.min[2], 0.50f)
+            };
+        }
+
+        if (rawAnchors.hasChargingHandle) {
+            outScene.weaponChargingHandleAnchor = xformPoint(rawAnchors.chargingHandlePos);
+        } else {
+            outScene.weaponChargingHandleAnchor = {
+                centerX,
+                outScene.weaponOpticMountLocalPos.y - 0.004f,
+                glm::mix(finalBounds.max[2], finalBounds.min[2], 0.32f)
             };
         }
     }

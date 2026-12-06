@@ -95,7 +95,8 @@ private:
 
     bool loadShaderModule(const PlatformServices& platform, const char* path, VkShaderModule& outMod);
     void transitionImageLayout(VkCommandBuffer cmd, VkImage img, VkImageLayout oldLayout,
-                               VkImageLayout newLayout, VkImageAspectFlags aspect, u32 mipLevels);
+                               VkImageLayout newLayout, VkImageAspectFlags aspect,
+                               u32 mipLevels, u32 layerCount = 1);
 
     const PlatformServices* m_platform = nullptr;
     bool m_preferFifo = true;
@@ -124,12 +125,14 @@ private:
 
     std::vector<GpuTexture> m_textures;
     GpuTexture m_fontTexture;
+    GpuTexture m_envCubemap;
     std::vector<MaterialDesc> m_materialDescs;
     std::vector<GpuMaterial> m_materials;
 
     VkSampler m_colorSampler = VK_NULL_HANDLE;
     VkSampler m_shadowSampler = VK_NULL_HANDLE;
     VkSampler m_linearClampSampler = VK_NULL_HANDLE;
+    VkSampler m_cubeSampler = VK_NULL_HANDLE;
 
     VkDescriptorPool m_descPool = VK_NULL_HANDLE;
     VkDescriptorSetLayout m_globalSetLayout = VK_NULL_HANDLE;
@@ -141,9 +144,9 @@ private:
     VkFormat m_depthFormat = VK_FORMAT_D24_UNORM_S8_UINT;
     VkFormat m_shadowFormat = VK_FORMAT_D16_UNORM;
     VkFormat m_offscreenFormat = VK_FORMAT_R8G8B8A8_SRGB;
+    bool m_offscreenIsSrgb = true;
 
     VkRenderPass m_shadowRenderPass = VK_NULL_HANDLE;
-    VkRenderPass m_directRenderPass = VK_NULL_HANDLE;
     VkRenderPass m_offscreenRenderPass = VK_NULL_HANDLE;
     VkRenderPass m_resolveRenderPass = VK_NULL_HANDLE;
 
@@ -154,8 +157,8 @@ private:
     GpuTexture m_offscreenColor;
     VkExtent2D m_offscreenExtent{};
     VkFramebuffer m_offscreenFB = VK_NULL_HANDLE;
-    std::vector<VkFramebuffer> m_directFBs;
     std::vector<VkFramebuffer> m_resolveFBs;
+    std::vector<VkSemaphore> m_renderFinishedSemaphores;
 
     VkPipelineLayout m_shadowPipeLayout = VK_NULL_HANDLE;
     VkPipelineLayout m_pbrPipeLayout = VK_NULL_HANDLE;
@@ -164,16 +167,11 @@ private:
     VkPipelineLayout m_hudPipeLayout = VK_NULL_HANDLE;
 
     VkPipeline m_shadowPipeline = VK_NULL_HANDLE;
-    VkPipeline m_pbrDirectPipeline = VK_NULL_HANDLE;
     VkPipeline m_pbrOffscreenPipeline = VK_NULL_HANDLE;
-    VkPipeline m_skyDirectPipeline = VK_NULL_HANDLE;
     VkPipeline m_skyOffscreenPipeline = VK_NULL_HANDLE;
-    VkPipeline m_tracerDirectPipeline = VK_NULL_HANDLE;
     VkPipeline m_tracerOffscreenPipeline = VK_NULL_HANDLE;
-    VkPipeline m_particleDirectPipeline = VK_NULL_HANDLE;
     VkPipeline m_particleOffscreenPipeline = VK_NULL_HANDLE;
     VkPipeline m_resolvePipeline = VK_NULL_HANDLE;
-    VkPipeline m_hudDirectPipeline = VK_NULL_HANDLE;
     VkPipeline m_hudResolvePipeline = VK_NULL_HANDLE;
 
     FixedFrameBuffer<BatchCmd> m_drawBatches;

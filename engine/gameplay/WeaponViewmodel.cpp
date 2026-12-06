@@ -21,6 +21,11 @@ f32 smoothBell(f32 x, f32 start, f32 end) noexcept {
     return std::sin(t * 3.14159265f);
 }
 
+f32 smoothStep01(f32 x) noexcept {
+    x = std::clamp(x, 0.0f, 1.0f);
+    return x * x * (3.0f - 2.0f * x);
+}
+
 } // namespace
 
 void SpringVec3::step(f32 dt, f32 stiffness, f32 damping) noexcept {
@@ -114,12 +119,12 @@ void WeaponViewmodel::update(f32 dt, const InputState& input, FpsController& fps
     m_slideBlend = glm::mix(m_slideBlend, targetSlide, 1.0f - std::exp(-12.0f * dt));
 
     // Look inertia sway + Figure-8 movement bob
-    const f32 swayScale = glm::mix(1.0f, 0.25f, m_adsBlend);
+    const f32 swayScale = glm::mix(1.0f, 0.20f, m_adsBlend);
     m_swayX = glm::mix(m_swayX, std::clamp(-input.lookDeltaX * 1.45f * swayScale, -0.042f, 0.042f), 1.0f - std::exp(-14.0f * dt));
     m_swayY = glm::mix(m_swayY, std::clamp(-input.lookDeltaY * 1.45f * swayScale, -0.042f, 0.042f), 1.0f - std::exp(-14.0f * dt));
 
     const f32 phase = fps.walkCyclePhase();
-    const f32 bobAmp = fps.speedNormalized() * glm::mix(1.0f, 0.22f, m_adsBlend) * (1.0f - m_slideBlend * 0.7f);
+    const f32 bobAmp = fps.speedNormalized() * glm::mix(1.0f, 0.18f, m_adsBlend) * (1.0f - m_slideBlend * 0.7f);
     const f32 targetBobX = std::sin(phase) * 0.011f * bobAmp;
     const f32 targetBobY = -std::abs(std::cos(phase)) * 0.010f * bobAmp;
     m_bobX = glm::mix(m_bobX, targetBobX, 1.0f - std::exp(-16.0f * dt));
@@ -139,7 +144,7 @@ void WeaponViewmodel::update(f32 dt, const InputState& input, FpsController& fps
                 m_triggerPull = 1.0f;
                 m_firedThisFrame = true;
 
-                const f32 adsMult = glm::mix(1.0f, 0.55f, m_adsBlend);
+                const f32 adsMult = glm::mix(1.0f, 0.50f, m_adsBlend);
                 const f32 rSide = nextSignedRand(m_rngState);
                 const f32 rYaw = nextSignedRand(m_rngState);
                 const f32 rRoll = nextSignedRand(m_rngState);
@@ -216,7 +221,7 @@ glm::mat4 WeaponViewmodel::partLocalTransform(WeaponPartRole role) const noexcep
     glm::mat4 m(1.0f);
     if (role == WeaponPartRole::Magazine && isReloading()) {
         const f32 t = m_reloadTimer;
-        // Drop mag down smoothly between [0.22s .. 1.35s] then snap into magwell
+        // Drop mag down smoothly between [0.22s .. 1.32s] then snap into magwell
         f32 drop = 0.0f;
         if (t >= 0.22f && t < 0.72f) {
             drop = (t - 0.22f) / 0.50f;
@@ -225,8 +230,7 @@ glm::mat4 WeaponViewmodel::partLocalTransform(WeaponPartRole role) const noexcep
         } else if (t >= 0.92f && t < 1.32f) {
             drop = 1.0f - (t - 0.92f) / 0.40f;
         }
-        drop = std::clamp(drop, 0.0f, 1.0f);
-        drop = drop * drop * (3.0f - 2.0f * drop);
+        drop = smoothStep01(drop);
         m = glm::translate(m, {0.0f, -0.26f * drop, 0.02f * drop});
         m = glm::rotate(m, glm::radians(-16.0f * drop), {1.0f, 0.0f, 0.0f});
     } else if (role == WeaponPartRole::Bolt || role == WeaponPartRole::ChargingHandle) {
@@ -241,6 +245,39 @@ glm::mat4 WeaponViewmodel::partLocalTransform(WeaponPartRole role) const noexcep
         m = glm::translate(m, {0.0f, 0.0f, pullZ});
     } else if (role == WeaponPartRole::Trigger) {
         m = glm::translate(m, {0.0f, 0.0f, m_triggerPull * 0.008f});
+    } else if (role == WeaponPartRole::LeftHand && isReloading()) {
+        // Animate support hand off handguard -> pull/insert magazine -> rack charging handle on empty reload
+        const f32 t = m_reloadTimer;
+        const glm::vec3 toMag = m_magAnchor - m_leftHandAnchor;
+        const glm::vec3 toBolt = (m_chargingHandleAnchor + glm::vec3(-0.025f, 0.008f, 0.015f)) - m_leftHandAnchor;
+
+        glm::vec3 offset(0.0f);
+        if (t < 0.22f) {
+            offset = toMag * smoothStep01(t / 0.22f);
+        } else if (t < 0.72f) {
+            const f32 drop = smoothStep01((t - 0.22f) / 0.50f);
+            offset = toMag + glm::vec3(-0.02f * drop, -0.26f * drop, 0.02f * drop);
+        } else if (t < 0.92f) {
+            offset = toMag + glm::vec3(-0.02f, -0.26f, 0.02f);
+        } else if (t < 1.32f) {
+            const f32 drop = 1.0f - smoothStep01((t - 0.92f) / 0.40f);
+            offset = toMag + glm::vec3(-0.02f * drop, -0.26f * drop, 0.02f * drop);
+        } else if (m_state == WeaponState::ReloadEmpty) {
+            if (t < 1.88f) {
+                const f32 u = smoothStep01((t - 1.32f) / 0.56f);
+                offset = glm::mix(toMag, toBolt, u);
+            } else if (t < 2.24f) {
+                const f32 rack = smoothBell(t, 1.90f, 2.24f);
+                offset = toBolt + glm::vec3(0.0f, 0.0f, rack * 0.082f);
+            } else {
+                const f32 u = smoothStep01((t - 2.24f) / 0.26f);
+                offset = glm::mix(toBolt, glm::vec3(0.0f), u);
+            }
+        } else {
+            const f32 u = smoothStep01((t - 1.32f) / 0.58f);
+            offset = glm::mix(toMag, glm::vec3(0.0f), u);
+        }
+        m = glm::translate(m, offset);
     }
     return m;
 }

@@ -58,6 +58,7 @@ struct EjectedShell {
     glm::vec3 rotEuler{0.0f};
     glm::vec3 angVel{0.0f};
     f32 life = 0.0f;
+    f32 floorY = 0.015f;
     bool bounced = false;
 };
 
@@ -149,10 +150,13 @@ private:
     FixedFrameBuffer<TracerVertex> m_effectVertices;
     FixedFrameBuffer<ParticleVertex> m_particleVertices;
 
+    glm::vec3 m_prevCharPos{0.0f};
+    glm::vec3 m_currCharPos{0.0f};
     f32 m_accumulator = 0.0f;
     mutable f32 m_lastHitDistance = 0.0f;
     u32 m_rngState = 0x1337BEEFu;
     bool m_shellClinkPending = false;
+    bool m_pendingJump = false;
 };
 
 } // namespace g68

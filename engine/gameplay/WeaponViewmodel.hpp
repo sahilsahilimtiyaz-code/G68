@@ -35,8 +35,8 @@ struct ViewmodelAlignmentConfig {
     f32 rollOffsetDeg = 0.0f;
     glm::vec3 localOffset{0.0f, 0.0f, 0.0f};
     f32 viewmodelFovDeg = 60.0f;
-    glm::vec3 hipPose{0.19f, -0.17f, -0.34f};
-    glm::vec3 adsPose{0.0f, -0.125f, -0.25f};
+    glm::vec3 hipPose{0.19f, -0.175f, -0.33f};
+    glm::vec3 adsPose{0.0f, -0.165f, -0.10f};
 };
 
 class WeaponViewmodel {
@@ -49,8 +49,14 @@ public:
 
     void setConfig(const ViewmodelAlignmentConfig& cfg) noexcept { m_config = cfg; }
     const ViewmodelAlignmentConfig& config() const noexcept { return m_config; }
+    void setAdsPose(glm::vec3 adsPose) noexcept { m_config.adsPose = adsPose; }
     void setMuzzleLocalPos(glm::vec3 localPos) noexcept { m_muzzleLocalPos = localPos; }
     void setEjectionPortLocalPos(glm::vec3 localPos) noexcept { m_ejectionPortLocalPos = localPos; }
+    void setReloadAnchors(glm::vec3 leftHand, glm::vec3 mag, glm::vec3 chargingHandle) noexcept {
+        m_leftHandAnchor = leftHand;
+        m_magAnchor = mag;
+        m_chargingHandleAnchor = chargingHandle;
+    }
 
     void update(f32 dt, const InputState& input, FpsController& fps) noexcept;
 
@@ -61,6 +67,7 @@ public:
     glm::vec3 ejectionPortWorldPos(const FpsController& fps) const noexcept;
 
     f32 fovDegrees() const noexcept { return m_config.viewmodelFovDeg; }
+    f32 adsBlend() const noexcept { return m_adsBlend; }
     f32 muzzleFlashIntensity() const noexcept { return m_muzzleFlash; }
     f32 shootBlurIntensity() const noexcept { return m_shootBlur; }
 
@@ -84,6 +91,9 @@ private:
     ViewmodelAlignmentConfig m_config{};
     glm::vec3 m_muzzleLocalPos{0.0f, 0.012f, -0.45f};
     glm::vec3 m_ejectionPortLocalPos{0.025f, 0.015f, -0.02f};
+    glm::vec3 m_leftHandAnchor{0.0f, 0.085f, -0.32f};
+    glm::vec3 m_magAnchor{0.0f, 0.040f, -0.155f};
+    glm::vec3 m_chargingHandleAnchor{0.0f, 0.135f, 0.0f};
 
     WeaponState m_state = WeaponState::Ready;
     u32 m_magAmmo = kMagCapacity;

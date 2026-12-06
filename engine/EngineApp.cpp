@@ -23,6 +23,7 @@ bool EngineApp::init(const PlatformServices& platform, bool preferDiscreteGpu, b
     if (!loadedMap || !loadedWeapon) {
         ProceduralArena::buildEnvironment(!loadedMap, !loadedWeapon, scene, lightmapTexIdx);
     }
+    ProceduralArena::buildWeaponAttachments(scene);
 
     const glm::vec3 spawnPos(0.0f, 0.0f, 11.5f);
     if (!m_physics.init(scene.collisionTriangles, spawnPos)) {
@@ -35,6 +36,10 @@ bool EngineApp::init(const PlatformServices& platform, bool preferDiscreteGpu, b
     m_fps.reset(spawnPos, 0.0f);
     m_viewmodel.setMuzzleLocalPos(scene.weaponMuzzleLocalPos);
     m_viewmodel.setEjectionPortLocalPos(scene.weaponEjectionPortLocalPos);
+    m_viewmodel.setReloadAnchors(scene.weaponLeftHandAnchor, scene.weaponMagAnchor, scene.weaponChargingHandleAnchor);
+    if (scene.hasCustomAdsPose) {
+        m_viewmodel.setAdsPose(scene.weaponAdsPose);
+    }
 
     if (!m_renderer.initScene(platform, preferFifo, scene, m_hud)) {
         m_audio.shutdown();

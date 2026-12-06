@@ -12,16 +12,28 @@
 namespace {
 
 using PFN_ANativeWindow_setFrameRate = int32_t (*)(ANativeWindow*, float, int8_t);
+using PFN_ANativeWindow_setFrameRateWithChangeStrategy = int32_t (*)(ANativeWindow*, float, int8_t, int8_t);
 
 void applyFrameRateHint(ANativeWindow* window, g68::u32 targetFps) {
     if (!window) {
         return;
     }
+    // API 31+ constants:
+    // ANATIVEWINDOW_FRAME_RATE_COMPATIBILITY_DEFAULT = 0, FIXED_SOURCE = 1
+    // ANATIVEWINDOW_CHANGE_FRAME_RATE_ONLY_IF_SEAMLESS = 0, ALWAYS = 1
+    const int8_t compatibility = (targetFps >= 90u) ? 1 : 0;
+    const int8_t changeStrategy = (targetFps >= 90u) ? 1 : 0;
+
+    static auto fnSetFrameRateStrategy = reinterpret_cast<PFN_ANativeWindow_setFrameRateWithChangeStrategy>(
+        dlsym(RTLD_DEFAULT, "ANativeWindow_setFrameRateWithChangeStrategy"));
+    if (fnSetFrameRateStrategy) {
+        fnSetFrameRateStrategy(window, static_cast<float>(targetFps), compatibility, changeStrategy);
+        return;
+    }
     static auto fnSetFrameRate = reinterpret_cast<PFN_ANativeWindow_setFrameRate>(
         dlsym(RTLD_DEFAULT, "ANativeWindow_setFrameRate"));
     if (fnSetFrameRate) {
-        // ANATIVEWINDOW_FRAME_RATE_COMPATIBILITY_DEFAULT = 0
-        fnSetFrameRate(window, static_cast<float>(targetFps), 0);
+        fnSetFrameRate(window, static_cast<float>(targetFps), compatibility);
     }
 }
 
@@ -206,6 +218,8 @@ void onAppCmd(struct android_app* app, int32_t cmd) {
                     }
                 } else {
                     rt->engine->onResize(rt->services->getWindowExtent());
+                    rt->lastAppliedFps = rt->engine->targetFrameRate();
+                    applyFrameRateHint(app->window, rt->lastAppliedFps);
                 }
                 rt->animating = rt->initialized;
             }
@@ -229,6 +243,10 @@ void onAppCmd(struct android_app* app, int32_t cmd) {
             rt->animating = rt->initialized;
             if (rt->initialized) {
                 rt->engine->onResume();
+                if (app->window != nullptr) {
+                    rt->lastAppliedFps = rt->engine->targetFrameRate();
+                    applyFrameRateHint(app->window, rt->lastAppliedFps);
+                }
             }
             break;
         case APP_CMD_LOST_FOCUS:

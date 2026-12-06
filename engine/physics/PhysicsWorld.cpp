@@ -220,6 +220,10 @@ bool PhysicsWorld::init(const std::vector<CollisionTriangle>& mapTriangles, glm:
         m_impl->physicsSystem.get());
 
     m_impl->physicsSystem->OptimizeBroadPhase();
+    m_prevCharPos = spawnPos;
+    m_currCharPos = spawnPos;
+    m_accumulator = 0.0f;
+    m_pendingJump = false;
     m_impl->initialized = true;
     return true;
 }
@@ -256,6 +260,9 @@ void PhysicsWorld::updateCharacter(f32 frameDt,
 
     frameDt = std::clamp(frameDt, 0.0001f, 0.05f);
     m_accumulator += frameDt;
+    if (wantsJump) {
+        m_pendingJump = true;
+    }
 
     JPH::DefaultBroadPhaseLayerFilter bpFilter = m_impl->physicsSystem->GetDefaultBroadPhaseLayerFilter(Layers::MOVING);
     JPH::DefaultObjectLayerFilter objFilter = m_impl->physicsSystem->GetDefaultLayerFilter(Layers::MOVING);
@@ -273,22 +280,24 @@ void PhysicsWorld::updateCharacter(f32 frameDt,
     }
 
     int subSteps = 0;
-    bool jumpConsumed = false;
     while (m_accumulator >= kFixedDt && subSteps < 3) {
         m_accumulator -= kFixedDt;
         ++subSteps;
+        m_prevCharPos = m_currCharPos;
 
         m_impl->character->UpdateGroundVelocity();
         const JPH::Vec3 currentVel = m_impl->character->GetLinearVelocity();
         const JPH::Vec3 groundVel = m_impl->character->GetGroundVelocity();
         const bool grounded = m_impl->character->GetGroundState() == JPH::CharacterVirtual::EGroundState::OnGround;
 
+        bool jumpedThisStep = false;
         JPH::Vec3 newVel;
         if (grounded) {
             f32 vertY = groundVel.GetY();
-            if (wantsJump && !jumpConsumed) {
+            if (m_pendingJump) {
                 vertY = 6.4f;
-                jumpConsumed = true;
+                jumpedThisStep = true;
+                m_pendingJump = false;
             }
             if (sliding) {
                 newVel = JPH::Vec3(slideVelocity.x, vertY, slideVelocity.z);
@@ -296,6 +305,7 @@ void PhysicsWorld::updateCharacter(f32 frameDt,
                 newVel = JPH::Vec3(desiredHorizVel.x, vertY, desiredHorizVel.z);
             }
         } else {
+            m_pendingJump = false;
             // Preserve gravity and air momentum with subtle air control
             const f32 airAlpha = 1.0f - std::exp(-4.5f * kFixedDt);
             const f32 vx = glm::mix(currentVel.GetX(), desiredHorizVel.x, airAlpha);
@@ -308,7 +318,7 @@ void PhysicsWorld::updateCharacter(f32 frameDt,
 
         // Tuned ExtendedUpdate settings for smooth stair-stepping and slope sliding without snagging
         JPH::CharacterVirtual::ExtendedUpdateSettings extSettings;
-        extSettings.mStickToFloorStepDown = (wantsJump && jumpConsumed)
+        extSettings.mStickToFloorStepDown = jumpedThisStep
             ? JPH::Vec3::sZero()
             : JPH::Vec3(0.0f, -0.45f, 0.0f);
         extSettings.mWalkStairsStepUp = JPH::Vec3(0.0f, 0.42f, 0.0f);
@@ -327,6 +337,14 @@ void PhysicsWorld::updateCharacter(f32 frameDt,
             *m_impl->tempAllocator);
 
         m_impl->physicsSystem->Update(kFixedDt, 1, m_impl->tempAllocator.get(), m_impl->jobSystem.get());
+
+        const JPH::RVec3 p = m_impl->character->GetPosition();
+        m_currCharPos = {static_cast<f32>(p.GetX()), static_cast<f32>(p.GetY()), static_cast<f32>(p.GetZ())};
+    }
+
+    // Clamp excess accumulator after max substeps to prevent lag spirals after a frame hitch
+    if (subSteps >= 3 && m_accumulator > kFixedDt) {
+        m_accumulator = kFixedDt * 0.5f;
     }
 }
 
@@ -465,7 +483,16 @@ void PhysicsWorld::spawnEjectedShell(glm::vec3 portPos, glm::vec3 forward, glm::
         (nextRandFloat(m_rngState) - 0.5f) * 48.0f,
         (nextRandFloat(m_rngState) - 0.5f) * 52.0f);
 
-    EjectedShell sh{portPos, vel, {0.2f, 0.5f, 0.1f}, ang, 3.2f, false};
+    // Find true local floor height (handles elevated catwalks/ramps/crates without overwriting bullet HUD hit distance)
+    f32 floorY = 0.015f;
+    const f32 savedHitDist = m_lastHitDistance;
+    RayHitResult floorHit;
+    if (castBulletRay(portPos + right * 0.35f, glm::vec3(0.0f, -1.0f, 0.0f), 14.0f, floorHit)) {
+        floorY = floorHit.point.y + 0.015f;
+    }
+    m_lastHitDistance = savedHitDist;
+
+    EjectedShell sh{portPos, vel, {0.2f, 0.5f, 0.1f}, ang, 3.2f, floorY, false};
     if (m_shells.size() >= kMaxShells) {
         for (size_t i = 1; i < m_shells.size(); ++i) {
             m_shells[i - 1] = m_shells[i];
@@ -577,8 +604,8 @@ void PhysicsWorld::updateEffects(f32 dt, glm::vec3 cameraPos) noexcept {
             sh.vel.y -= 18.0f * dt;
             sh.pos += sh.vel * dt;
             sh.rotEuler += sh.angVel * dt;
-            if (sh.pos.y <= 0.015f) {
-                sh.pos.y = 0.015f;
+            if (sh.pos.y <= sh.floorY) {
+                sh.pos.y = sh.floorY;
                 if (sh.vel.y < -0.5f) {
                     sh.vel.y = -sh.vel.y * 0.42f;
                     sh.vel.x *= 0.65f;
@@ -645,7 +672,7 @@ void PhysicsWorld::updateEffects(f32 dt, glm::vec3 cameraPos) noexcept {
             const glm::vec3 rx = r * sm.size;
             const glm::vec3 uy = u * sm.size;
             emitParticleQuad(sm.pos - rx - uy, sm.pos + rx - uy, sm.pos + rx + uy, sm.pos - rx + uy,
-                             {0.68f, 0.70f, 0.74f, alpha}, 0.0f);
+                             {0.82f, 0.84f, 0.87f, alpha}, 0.0f);
             m_smoke[smWrite++] = sm;
         }
     }
@@ -656,8 +683,8 @@ glm::vec3 PhysicsWorld::characterPosition() const noexcept {
     if (!m_impl->initialized || !m_impl->character) {
         return {0.0f, 0.0f, 0.0f};
     }
-    const JPH::RVec3 p = m_impl->character->GetPosition();
-    return {static_cast<f32>(p.GetX()), static_cast<f32>(p.GetY()), static_cast<f32>(p.GetZ())};
+    const f32 alpha = std::clamp(m_accumulator / kFixedDt, 0.0f, 1.0f);
+    return glm::mix(m_prevCharPos, m_currCharPos, alpha);
 }
 
 glm::vec3 PhysicsWorld::characterVelocity() const noexcept {

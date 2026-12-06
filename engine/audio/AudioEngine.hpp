@@ -52,8 +52,14 @@ private:
         std::vector<f32> samples; // Mono 48 kHz float PCM
     };
 
+    enum VoiceState : u32 {
+        VoiceFree = 0,
+        VoicePlaying = 1,
+        VoiceStopping = 2,
+    };
+
     struct Voice {
-        std::atomic<u32> active{0};
+        std::atomic<u32> state{VoiceFree};
         u32 clipIndex = 0;
         f64 cursor = 0.0;
         f32 pitch = 1.0f;

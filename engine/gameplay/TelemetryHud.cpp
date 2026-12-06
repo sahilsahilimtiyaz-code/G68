@@ -260,17 +260,21 @@ void TelemetryHud::buildFrame(const TelemetrySnapshot& stats, const InputState& 
     pushText(tx, box.y + 9.0f * uiScale + rowStep * 6.0f, tScale * 0.82f, {0.62f, 0.68f, 0.76f, 1.0f},
              stats.isAndroid ? "TAP QUALITY/RELOAD | HOLD FIRE FULL AUTO" : "WASD/MOUSE | SHIFT/CTRL/LMB/RMB | R=RELOAD | Q=QUAL");
 
-    // Center tactical crosshair (1:1 aspect in logical space)
+    // Center tactical hip-fire crosshair (fades smoothly into the 3D holographic red dot in ADS)
     const f32 cx = W * 0.5f;
     const f32 cy = H * 0.5f;
-    const f32 gap = input.adsHeld ? 3.5f * uiScale : 7.5f * uiScale;
-    const f32 arm = input.adsHeld ? 6.0f * uiScale : 10.0f * uiScale;
-    const f32 thick = 2.0f * uiScale;
-    const glm::vec4 crossCol = input.adsHeld ? glm::vec4(1.0f, 0.30f, 0.18f, 0.95f) : glm::vec4(0.95f, 0.98f, 1.0f, 0.88f);
-    pushSolidRect(cx - gap - arm, cy - thick * 0.5f, arm, thick, crossCol);
-    pushSolidRect(cx + gap, cy - thick * 0.5f, arm, thick, crossCol);
-    pushSolidRect(cx - thick * 0.5f, cy - gap - arm, thick, arm, crossCol);
-    pushSolidRect(cx - thick * 0.5f, cy + gap, thick, arm, crossCol);
+    const f32 hipAlpha = std::clamp(1.0f - stats.adsBlend * 1.45f, 0.0f, 1.0f);
+    if (hipAlpha > 0.02f) {
+        const f32 gap = (7.5f + stats.fireFlash * 5.0f) * uiScale;
+        const f32 arm = 9.5f * uiScale;
+        const f32 thick = 2.0f * uiScale;
+        const glm::vec4 crossCol(0.95f, 0.98f, 1.0f, 0.86f * hipAlpha);
+        pushSolidRect(cx - gap - arm, cy - thick * 0.5f, arm, thick, crossCol);
+        pushSolidRect(cx + gap, cy - thick * 0.5f, arm, thick, crossCol);
+        pushSolidRect(cx - thick * 0.5f, cy - gap - arm, thick, arm, crossCol);
+        pushSolidRect(cx - thick * 0.5f, cy + gap, thick, arm, crossCol);
+        pushSolidRect(cx - thick * 0.5f, cy - thick * 0.5f, thick, thick, {0.96f, 0.98f, 1.0f, 0.72f * hipAlpha});
+    }
 
     // Reload progress bar directly beneath crosshair when reloading
     if (stats.reloading) {

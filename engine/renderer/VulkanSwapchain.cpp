@@ -53,6 +53,7 @@ bool VulkanSwapchain::create(const VulkanContext& ctx, Extent2D desiredExtent, b
             }
         }
     }
+    m_presentMode = chosenPM;
 
     // Handle Android preTransform rotation to avoid SurfaceFlinger compositor overhead
     m_preTransform = caps.currentTransform;

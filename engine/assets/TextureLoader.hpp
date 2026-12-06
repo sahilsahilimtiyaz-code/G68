@@ -31,6 +31,20 @@ struct ImageData {
     std::vector<TextureMip> mips;
 };
 
+// Mipmapped 6-face RGBA16F prefiltered specular IBL cubemap generated once at startup.
+struct CubemapMipLevel {
+    u32 size = 0;
+    u32 byteOffset = 0;   // Byte offset into `bytes` for face 0 of this mip
+    u32 faceByteSize = 0; // Byte size of a single face (size * size * 8 bytes)
+};
+
+struct CubemapData {
+    u32 baseSize = 0;
+    u32 mipLevels = 0;
+    std::vector<u8> bytes; // Tightly packed IEEE-754 float16 RGBA (8 bytes/texel), face-major per mip
+    std::vector<CubemapMipLevel> mips;
+};
+
 class TextureLoader {
 public:
     static bool isAstcFormat(TextureFormat fmt) noexcept {
@@ -54,8 +68,11 @@ public:
     // Parses an in-memory PNG/JPG/TGA buffer via stb_image and generates mipmaps.
     static bool parseStb(const u8* data, size_t size, bool srgb, ImageData& outImage);
 
-    // Generates a full box-filtered RGBA8 mipmap chain in-place.
+    // Generates a full box-filtered RGBA8 mipmap chain in-place (sRGB-aware for SRGB images).
     static void generateRgba8Mips(ImageData& image);
+
+    // Procedural GGX-prefiltered HDR environment cubemap (6 faces x 5 mips, RGBA16F) built once at startup.
+    static CubemapData makePrefilteredEnvCubemap(u32 baseSize = 64);
 
     // Procedural PBR & fallback lightmap textures (lightweight, mipmapped).
     static ImageData makeSolidColor(u8 r, u8 g, u8 b, u8 a, bool srgb);

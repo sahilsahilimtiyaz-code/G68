@@ -60,6 +60,7 @@ struct TelemetrySnapshot {
     f32 fireFlash = 0.0f;
     f32 reloadFlash = 0.0f;
     f32 qualityFlash = 0.0f;
+    f32 adsBlend = 0.0f;
     bool astcActive = false;
     bool isAndroid = false;
 };
