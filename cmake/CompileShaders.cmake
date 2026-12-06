@@ -1,7 +1,17 @@
 # Compiles GLSL shaders in shaders/ into SPIR-V (.spv) using glslc at build time.
 
 function(g68_add_shader_compilation TARGET_NAME OUTPUT_DIR ANDROID_ASSETS_DIR)
-    find_program(GLSLC_EXECUTABLE NAMES glslc HINTS "$ENV{VULKAN_SDK}/bin" "/data/user/0/com.agy/files/usr/bin" REQUIRED)
+    find_program(GLSLC_EXECUTABLE
+        NAMES glslc
+        HINTS
+            "$ENV{VULKAN_SDK}/bin"
+            "${ANDROID_NDK}/shader-tools/linux-x86_64"
+            "${ANDROID_NDK}/shader-tools/darwin-x86_64"
+            "${ANDROID_NDK}/shader-tools/windows-x86_64"
+            "$ENV{ANDROID_NDK_HOME}/shader-tools/linux-x86_64"
+            "/data/user/0/com.agy/files/usr/bin"
+        REQUIRED
+    )
 
     set(SHADER_SOURCES
         "${CMAKE_CURRENT_SOURCE_DIR}/shaders/shadow.vert"

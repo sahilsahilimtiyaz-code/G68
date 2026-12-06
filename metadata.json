@@ -1,0 +1,5 @@
+{
+  "name": "G68 Vulkan FPS Engine Inspector",
+  "description": "Mobile-first C++20 + Vulkan 1.1 FPS engine workspace inspector for shaders, C++ engine modules, GLB weapon assets, and weapon audio.",
+  "requestFramePermissions": []
+}
