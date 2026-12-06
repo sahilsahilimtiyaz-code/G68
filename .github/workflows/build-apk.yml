@@ -47,9 +47,11 @@ jobs:
           NDK_SHADER_TOOLS="$SDK_ROOT/ndk/29.0.14206865/shader-tools/linux-x86_64"
           if [ -x "$NDK_SHADER_TOOLS/glslc" ]; then
             echo "$NDK_SHADER_TOOLS" >> "$GITHUB_PATH"
+            "$NDK_SHADER_TOOLS/glslc" --version
           else
             sudo apt-get update
             sudo apt-get install -y glslc
+            glslc --version
           fi
 
       - name: Configure gradle.properties for Linux CI

@@ -50,7 +50,7 @@ class MainActivity : GameActivity() {
     // setting both preferredDisplayModeId and preferredRefreshRate for OEM LTPO compatibility.
     private fun applyPreferredRefreshRate(targetHz: Float) {
         val currentDisplay = resolveActiveDisplay() ?: return
-        val currentMode = currentDisplay.mode ?: return
+        val currentMode = currentDisplay.mode
         val modes = currentDisplay.supportedModes
         if (modes.isEmpty()) return
 
@@ -76,9 +76,12 @@ class MainActivity : GameActivity() {
         }
 
         val lp = window.attributes
+        @Suppress("DEPRECATION")
+        val currentPreferredHz = lp.preferredRefreshRate
         if (lp.preferredDisplayModeId != bestMode.modeId ||
-            abs(lp.preferredRefreshRate - bestMode.refreshRate) > 0.5f) {
+            abs(currentPreferredHz - bestMode.refreshRate) > 0.5f) {
             lp.preferredDisplayModeId = bestMode.modeId
+            @Suppress("DEPRECATION")
             lp.preferredRefreshRate = bestMode.refreshRate
             window.attributes = lp
         }
