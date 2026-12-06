@@ -1,0 +1,21 @@
+# Build & CMake artifacts
+build/
+build-desktop/
+cmake-build-*/
+cache/
+
+# Android Gradle & NDK artifacts
+android/.gradle/
+android/.kotlin/
+android/build/
+android/app/.cxx/
+android/app/build/
+android/local.properties
+
+# Compiled shader & package binaries
+*.spv
+*.apk
+*.aab
+*.so
+*.o
+*.a
