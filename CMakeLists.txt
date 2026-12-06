@@ -1,4 +1,7 @@
 cmake_minimum_required(VERSION 3.22)
+if(POLICY CMP0135)
+    cmake_policy(SET CMP0135 NEW)
+endif()
 project(G68Engine VERSION 0.1.0 LANGUAGES CXX C)
 
 set(CMAKE_CXX_STANDARD 20)
@@ -41,19 +44,16 @@ endforeach()
 FetchContent_Declare(
     volk
     URL https://github.com/zeux/volk/archive/refs/tags/vulkan-sdk-1.4.363.0.tar.gz
-    DOWNLOAD_EXTRACT_TIMESTAMP TRUE
 )
 
 FetchContent_Declare(
     vma
     URL https://github.com/GPUOpen-LibrariesAndSDKs/VulkanMemoryAllocator/archive/refs/tags/v3.3.0.tar.gz
-    DOWNLOAD_EXTRACT_TIMESTAMP TRUE
 )
 
 FetchContent_Declare(
     glm
     URL https://github.com/g-truc/glm/archive/refs/tags/1.0.3.tar.gz
-    DOWNLOAD_EXTRACT_TIMESTAMP TRUE
 )
 
 set(FASTGLTF_ENABLE_TESTS OFF CACHE BOOL "" FORCE)
@@ -63,13 +63,11 @@ set(FASTGLTF_COMPILE_AS_CPP20 ON CACHE BOOL "" FORCE)
 FetchContent_Declare(
     fastgltf
     URL https://github.com/spnda/fastgltf/archive/refs/tags/v0.9.1.tar.gz
-    DOWNLOAD_EXTRACT_TIMESTAMP TRUE
 )
 
 FetchContent_Declare(
     stb
     URL https://github.com/nothings/stb/archive/refs/heads/master.tar.gz
-    DOWNLOAD_EXTRACT_TIMESTAMP TRUE
 )
 
 set(TARGET_UNIT_TESTS OFF CACHE BOOL "" FORCE)
@@ -97,13 +95,11 @@ FetchContent_Declare(
     joltphysics
     URL https://github.com/jrouwe/JoltPhysics/archive/refs/tags/v5.5.0.tar.gz
     SOURCE_SUBDIR Build
-    DOWNLOAD_EXTRACT_TIMESTAMP TRUE
 )
 
 FetchContent_Declare(
     miniaudio
     URL https://github.com/mackron/miniaudio/archive/refs/tags/0.11.26.tar.gz
-    DOWNLOAD_EXTRACT_TIMESTAMP TRUE
 )
 
 FetchContent_MakeAvailable(volk vma glm fastgltf stb joltphysics miniaudio)
